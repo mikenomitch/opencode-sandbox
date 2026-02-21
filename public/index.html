@@ -1,0 +1,307 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>OpenCode Sandboxes</title>
+  <script defer src="https://cdn.jsdelivr.net/npm/alpinejs@3/dist/cdn.min.js"></script>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body { font-family: system-ui, -apple-system, sans-serif; max-width: 540px; margin: 40px auto; padding: 0 16px; color: #1a1a1a; font-size: 14px; }
+    h1 { font-size: 1.25rem; margin-bottom: 24px; }
+    section { margin-bottom: 28px; }
+    h2 { font-size: 0.75rem; text-transform: uppercase; letter-spacing: 0.05em; color: #666; margin-bottom: 6px; }
+    .row { display: flex; gap: 6px; }
+    input { flex: 1; padding: 6px 8px; border: 1px solid #ccc; border-radius: 4px; font-size: 13px; font-family: inherit; }
+    button { padding: 6px 12px; border: none; border-radius: 4px; font-size: 13px; cursor: pointer; background: #111; color: #fff; white-space: nowrap; }
+    button:disabled { opacity: 0.4; cursor: default; }
+    .link { display: inline-block; margin-top: 6px; font-size: 13px; color: #0055d4; }
+    .msg { margin-top: 6px; font-size: 12px; color: #333; word-break: break-all; }
+    .msg.err { color: #c00; }
+    .output { margin-top: 6px; background: #111; color: #0f0; font-family: 'SF Mono', Monaco, Consolas, monospace; font-size: 12px; padding: 8px; border-radius: 4px; max-height: 240px; overflow-y: auto; white-space: pre-wrap; word-break: break-all; }
+    .hint { font-size: 11px; color: #999; margin-bottom: 6px; }
+    .copy-btn { margin-left: 4px; padding: 2px 6px; font-size: 11px; background: #444; }
+    .tooltip { font-size: 11px; color: #999; margin-top: 4px; }
+    .stop-btn { background: #991b1b; }
+    hr { border: none; border-top: 1px solid #eee; margin: 24px 0; }
+  </style>
+</head>
+<body x-data="app()" x-init="init()">
+  <h1>OpenCode Sandboxes</h1>
+
+  <!-- Sandbox ID selector (shared across all sections) -->
+  <section>
+    <h2>Sandbox ID</h2>
+    <div class="row">
+      <input x-model="sandboxId" placeholder="e.g. my-sandbox" @input="created = false">
+    </div>
+  </section>
+
+  <!-- Create / Stop -->
+  <section>
+    <h2>Create / start sandbox</h2>
+    <div class="row">
+      <button :disabled="!sandboxId.trim() || createLoading" @click="create()">
+        <span x-text="createLoading ? 'Starting...' : 'Create'"></span>
+      </button>
+      <button class="stop-btn" :disabled="!created || destroyLoading" @click="destroy()">
+        <span x-text="destroyLoading ? 'Stopping...' : 'Stop'"></span>
+      </button>
+    </div>
+    <template x-if="created">
+      <a class="link" :href="ocUrl" target="_blank" x-text="ocUrl"></a>
+    </template>
+    <template x-if="createError"><div class="msg err" x-text="createError"></div></template>
+    <template x-if="destroyError"><div class="msg err" x-text="destroyError"></div></template>
+  </section>
+
+  <hr>
+
+  <!-- Git Clone -->
+  <section>
+    <h2>Git clone</h2>
+    <div class="row">
+      <input x-model="cloneRepo" placeholder="https://github.com/user/repo" :disabled="!created">
+      <input x-model="cloneDir" placeholder="/workspace" style="flex:0.6" :disabled="!created">
+      <button :disabled="!created || !cloneRepo.trim() || cloneLoading" @click="gitClone()">Clone</button>
+    </div>
+    <div class="tooltip" x-show="!created">Create a sandbox first</div>
+    <template x-if="cloneResult"><div class="msg" x-text="cloneResult"></div></template>
+    <template x-if="cloneError"><div class="msg err" x-text="cloneError"></div></template>
+  </section>
+
+  <!-- OpenCode prompt -->
+  <section>
+    <h2>OpenCode prompt</h2>
+    <div class="row">
+      <input x-model="ocPrompt" placeholder="Summarize the README" @keydown.enter="created && runOpencode()" :disabled="!created">
+      <button :disabled="!created || !ocPrompt.trim() || ocLoading" @click="runOpencode()">
+        <span x-text="ocLoading ? 'Running...' : 'Run'"></span>
+      </button>
+    </div>
+    <div class="tooltip" x-show="!created">Create a sandbox first</div>
+    <template x-if="ocOutput !== null">
+      <div class="output" x-text="ocOutput"></div>
+    </template>
+    <template x-if="ocError"><div class="msg err" x-text="ocError"></div></template>
+  </section>
+
+  <!-- Run command -->
+  <section>
+    <h2>Run command</h2>
+    <div class="row">
+      <input x-model="runCmd" placeholder="ls -la /home/user" @keydown.enter="created && run()" :disabled="!created">
+      <button :disabled="!created || !runCmd.trim() || runLoading" @click="run()">Run</button>
+    </div>
+    <div class="tooltip" x-show="!created">Create a sandbox first</div>
+    <template x-if="runOutput !== null">
+      <div class="output" x-text="runOutput"></div>
+    </template>
+    <template x-if="runError"><div class="msg err" x-text="runError"></div></template>
+  </section>
+
+  <hr>
+
+  <!-- Snapshot -->
+  <section>
+    <h2>Create snapshot</h2>
+    <div class="hint" x-show="sandboxId.trim()" x-text="'on ' + sandboxId.trim()"></div>
+    <div class="row">
+      <input x-model="snapDir" placeholder="/workspace" :disabled="!created">
+      <button :disabled="!created || snapLoading" @click="snapshot()">
+        <span x-text="snapLoading ? 'Creating...' : 'Snapshot'"></span>
+      </button>
+    </div>
+    <div class="tooltip" x-show="!created">Create a sandbox first</div>
+    <template x-if="snapId">
+      <div class="msg">
+        <span x-text="snapId"></span>
+        <button class="copy-btn" @click="copyText(snapId)" x-text="justCopied === snapId ? 'Copied' : 'Copy'"></button>
+      </div>
+    </template>
+    <template x-if="snapError"><div class="msg err" x-text="snapError"></div></template>
+  </section>
+
+  <!-- Restore -->
+  <section>
+    <h2>Restore snapshot</h2>
+    <div class="hint" x-show="sandboxId.trim()" x-text="'on ' + sandboxId.trim()"></div>
+    <div class="row">
+      <input x-model="restoreId" placeholder="Snapshot ID" :disabled="!created">
+      <button :disabled="!created || !restoreId.trim() || restoreLoading" @click="restore()">Restore</button>
+    </div>
+    <div class="tooltip" x-show="!created">Create a sandbox first</div>
+    <template x-if="restoreResult"><div class="msg" x-text="restoreResult"></div></template>
+    <template x-if="restoreError"><div class="msg err" x-text="restoreError"></div></template>
+  </section>
+
+  <script>
+    function app() {
+      return {
+        sandboxId: '',
+
+        // create / destroy
+        created: false, createLoading: false, createError: '', ocUrl: '',
+        destroyLoading: false, destroyError: '',
+
+        // git clone
+        cloneRepo: '', cloneDir: '', cloneLoading: false, cloneResult: '', cloneError: '',
+
+        // opencode prompt
+        ocPrompt: '', ocLoading: false, ocOutput: null, ocError: '',
+
+        // run
+        runCmd: '', runLoading: false, runOutput: null, runError: '',
+
+        // snapshot
+        snapDir: '', snapLoading: false, snapId: '', snapError: '',
+
+        // restore
+        restoreId: '', restoreLoading: false, restoreResult: '', restoreError: '',
+
+        // copy helper
+        justCopied: '',
+
+        init() {
+          const params = new URLSearchParams(location.search);
+          if (params.get('id')) this.sandboxId = params.get('id');
+        },
+
+        domain() {
+          return location.hostname;
+        },
+
+        base() {
+          return `https://${this.sandboxId.trim()}.${this.domain()}`;
+        },
+
+        async create() {
+          this.createLoading = true; this.createError = ''; this.created = false;
+          try {
+            const r = await fetch(`${this.base()}/create`, { method: 'POST' });
+            const d = await r.json();
+            if (d.error) throw new Error(d.error);
+            this.ocUrl = d.opencode;
+            this.created = true;
+          } catch (e) { this.createError = e.message; }
+          this.createLoading = false;
+        },
+
+        async destroy() {
+          this.destroyLoading = true; this.destroyError = '';
+          try {
+            const r = await fetch(`${this.base()}/destroy`, { method: 'POST' });
+            const d = await r.json();
+            if (d.error) throw new Error(d.error);
+            this.created = false;
+            this.ocUrl = '';
+          } catch (e) { this.destroyError = e.message; }
+          this.destroyLoading = false;
+        },
+
+        async gitClone() {
+          this.cloneLoading = true; this.cloneResult = ''; this.cloneError = '';
+          try {
+            const r = await fetch(`${this.base()}/gitClone`, {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ repo: this.cloneRepo.trim(), dir: this.cloneDir.trim() || undefined })
+            });
+            const d = await r.json();
+            if (d.error) throw new Error(d.error);
+            this.cloneResult = d.success ? `Cloned to ${d.dir}` : `Exit ${d.exitCode}: ${d.stderr}`;
+          } catch (e) { this.cloneError = e.message; }
+          this.cloneLoading = false;
+        },
+
+        // Shared SSE streaming helper — posts a command to /run and
+        // calls onData/onError as events arrive.
+        async streamCommand(command, { onData, onError }) {
+          const r = await fetch(`${this.base()}/run`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ command })
+          });
+          if (!r.ok) {
+            const d = await r.json();
+            throw new Error(d.error || `HTTP ${r.status}`);
+          }
+          const reader = r.body.getReader();
+          const decoder = new TextDecoder();
+          let buf = '';
+          while (true) {
+            const { done, value } = await reader.read();
+            if (done) break;
+            buf += decoder.decode(value, { stream: true });
+            const lines = buf.split('\n');
+            buf = lines.pop();
+            for (const line of lines) {
+              if (!line.startsWith('data: ')) continue;
+              try {
+                const evt = JSON.parse(line.slice(6));
+                if (evt.type === 'stdout' || evt.type === 'stderr') onData(evt.data);
+                else if (evt.type === 'error') onError(evt.error || 'Command error');
+              } catch {}
+            }
+          }
+        },
+
+        async runOpencode() {
+          this.ocLoading = true; this.ocOutput = ''; this.ocError = '';
+          const escaped = this.ocPrompt.trim().replace(/\\/g, '\\\\').replace(/"/g, '\\"');
+          try {
+            await this.streamCommand(`opencode run "${escaped}"`, {
+              onData: (d) => { this.ocOutput += d; },
+              onError: (e) => { this.ocError = e; }
+            });
+          } catch (e) { this.ocError = e.message; }
+          this.ocLoading = false;
+        },
+
+        async run() {
+          this.runLoading = true; this.runOutput = ''; this.runError = '';
+          try {
+            await this.streamCommand(this.runCmd.trim(), {
+              onData: (d) => { this.runOutput += d; },
+              onError: (e) => { this.runError = e; }
+            });
+          } catch (e) { this.runError = e.message; }
+          this.runLoading = false;
+        },
+
+        async snapshot() {
+          this.snapLoading = true; this.snapId = ''; this.snapError = '';
+          try {
+            const r = await fetch(`${this.base()}/snapshot`, {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ dir: this.snapDir.trim() || undefined })
+            });
+            const d = await r.json();
+            if (d.error) throw new Error(d.error);
+            this.snapId = d.id;
+          } catch (e) { this.snapError = e.message; }
+          this.snapLoading = false;
+        },
+
+        async restore() {
+          this.restoreLoading = true; this.restoreResult = ''; this.restoreError = '';
+          try {
+            const r = await fetch(`${this.base()}/restore/${this.restoreId.trim()}`, { method: 'POST' });
+            const d = await r.json();
+            if (d.error) throw new Error(d.error);
+            this.restoreResult = `Restored ${d.id}`;
+          } catch (e) { this.restoreError = e.message; }
+          this.restoreLoading = false;
+        },
+
+        copyText(text) {
+          navigator.clipboard.writeText(text);
+          this.justCopied = text;
+          setTimeout(() => { this.justCopied = ''; }, 1500);
+        }
+      };
+    }
+  </script>
+</body>
+</html>
